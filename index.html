@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IELTS Sparta Editor</title>
+    <style>
+        body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #f0f2f5; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .container { width: 100%; max-width: 900px; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        h1 { color: #1a73e8; margin-bottom: 10px; font-size: 24px; text-align: center; }
+        
+        /* 設定エリア */
+        .settings { margin-bottom: 20px; padding: 10px; border: 1px dashed #ccc; border-radius: 8px; font-size: 12px; }
+        input[type="password"] { padding: 5px; width: 250px; }
+
+        #editor { 
+            width: 100%; height: 400px; font-size: 18px; border: 2px solid #ddd; 
+            padding: 20px; border-radius: 8px; outline: none; transition: 0.3s;
+            box-sizing: border-box; line-height: 1.6; font-family: 'Georgia', serif;
+        }
+        #editor.blocked { border-color: #d93025; background-color: #fff7f6; cursor: not-allowed; }
+        
+        #status { 
+            min-height: 50px; margin-top: 15px; font-weight: bold; font-size: 18px; 
+            color: #d93025; text-align: center; display: flex; align-items: center; justify-content: center;
+        }
+        .success { color: #1e8e3e !important; }
+        .info { color: #5f6368; font-weight: normal; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>IELTS Sparta Editor</h1>
+        
+        <div class="settings">
+            APIキー設定: <input type="password" id="apiKey" placeholder="Google AI Studioのキーを入力">
+            <button onclick="saveKey()">保存</button>
+            <span class="info">※一度保存すれば次回から不要です。</span>
+        </div>
+
+        <div id="status">英文を入力し、スペースまたはピリオドを打つとチェックされます。</div>
+        <textarea id="editor" placeholder="Start typing your essay here..."></textarea>
+    </div>
+
+    <script>
+        const editor = document.getElementById('editor');
+        const status = document.getElementById('status');
+        const apiKeyInput = document.getElementById('apiKey');
+        let isBlocked = false;
+        let failCount = 0;
+
+        // 保存されているキーを読み込み
+        window.onload = () => {
+            const savedKey = localStorage.getItem('gemini_api_key');
+            if (savedKey) apiKeyInput.value = savedKey;
+        };
+
+        function saveKey() {
+            localStorage.setItem('gemini_api_key', apiKeyInput.value);
+            alert("APIキーを保存しました。");
+        }
+
+        // キー入力監視（物理的なタイピングロック）
+        editor.addEventListener('keydown', (e) => {
+            if (isBlocked && e.key !== 'Backspace' && e.key !== 'Delete' && !e.key.startsWith('Arrow')) {
+                e.preventDefault();
+            }
+        });
+
+        // 単語の区切りでチェック
+        editor.addEventListener('input', async (e) => {
+            const currentText = editor.value;
+            if (currentText.endsWith(' ') || currentText.endsWith('.') || currentText.endsWith('?') || currentText.endsWith('\n')) {
+                await checkText(currentText);
+            }
+        });
+
+        async function checkText(text) {
+            const key = localStorage.getItem('gemini_api_key');
+            if (!key) {
+                status.innerText = "⚠️ 上の欄にAPIキーを入力して保存してください。";
+                return;
+            }
+
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
+            
+            // 以前のスパルタルールを適用
+            const prompt = `Analyze this IELTS text: "${text}". If errors or below Band 7.0, hasError:true and message is [Label] only. Labels: 文法エラー, スペルミス, 構文エラー, 語彙の重複, 表現が単純すぎます. If giveHint is true, add 1 short hint. Current giveHint: ${failCount >= 3}. Return JSON.`;
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                });
+                const data = await response.json();
+                const aiText = data.candidates[0].content.parts[0].text;
+                const result = JSON.parse(aiText.match(/\{[\s\S]*\}/)[0]);
+
+                if (result.hasError) {
+                    isBlocked = true;
+                    failCount++;
+                    editor.classList.add('blocked');
+                    status.className = "";
+                    status.innerText = `❌ ${result.message}`;
+                } else {
+                    isBlocked = false;
+                    failCount = 0;
+                    editor.classList.remove('blocked');
+                    status.className = "success";
+                    status.innerText = "✅ クリア。タイピングを継続できます。";
+                }
+            } catch (error) {
+                status.innerText = "通信エラー、またはAPIキーが無効です。";
+            }
+        }
+    </script>
+</body>
+</html>
